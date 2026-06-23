@@ -1,0 +1,6 @@
+{
+  "name": "CJ Photo Guide",
+  "description": "A mobile-first web prototype for Construction Junction employees to help take high-quality product photos with real-time framing guidance and local object detection.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
