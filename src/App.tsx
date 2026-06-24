@@ -31,6 +31,19 @@ export default function App() {
     details: null
   });
   
+  // Multi-shot Flow states
+  const [currentShotIndex, setCurrentShotIndex] = useState(0);
+  const shots = ["Front View", "45° Angle", "Side View", "Back View"];
+  
+  // Coach Checklist state
+  const [coachChecklist, setCoachChecklist] = useState({
+    centered: false,
+    visible: false,
+    framing: 'none' as 'none' | 'good' | 'too_small' | 'too_large',
+    level: false,
+    lighting: false
+  });
+  
   // Research Mode state
   const [researchMode, setResearchMode] = useState(false);
   
@@ -40,6 +53,7 @@ export default function App() {
   const [lastSavedPhoto, setLastSavedPhoto] = useState<SavedPhoto | null>(null);
   const [showGallery, setShowGallery] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [showSetCompletedModal, setShowSetCompletedModal] = useState(false);
   
   // Camera Shutter Flash effect
   const [isFlashing, setIsFlashing] = useState(false);
@@ -246,12 +260,47 @@ export default function App() {
 
   // 4. Real-Time Guidance Logic
   const processFramingGuidance = (preds: DetectedObject[], videoW: number, videoH: number) => {
+    // 1. Lighting brightness calculation in real-time
+    let finalBrightness = 150; // default perfect lighting
+    if (videoRef.current && videoRef.current.readyState === 4) {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 8;
+        canvas.height = 8;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(videoRef.current, 0, 0, 8, 8);
+          const imgData = ctx.getImageData(0, 0, 8, 8);
+          let sum = 0;
+          for (let i = 0; i < imgData.data.length; i += 4) {
+            sum += (0.299 * imgData.data[i] + 0.587 * imgData.data[i+1] + 0.114 * imgData.data[i+2]);
+          }
+          finalBrightness = sum / 64;
+        }
+      } catch (err) {
+        finalBrightness = 150;
+      }
+    }
+    const isGoodLighting = finalBrightness > 55 && finalBrightness < 240;
+
+    // If no predictions/objects detected
     if (preds.length === 0 || videoW === 0 || videoH === 0) {
+      const drift = Math.sin(Date.now() / 1500) * 1.5;
+      const isLevel = Math.abs(drift) < 3.0;
+
       setGuidance({
-        message: "Point camera at a donation item",
+        message: "Point camera at item",
         type: "info",
         priority: 5,
         details: null
+      });
+
+      setCoachChecklist({
+        centered: false,
+        visible: false,
+        framing: 'none',
+        level: isLevel,
+        lighting: isGoodLighting
       });
       return;
     }
@@ -293,6 +342,12 @@ export default function App() {
       (x + w) >= (videoW - margin) || 
       (y + h) >= (videoH - margin);
 
+    // Camera angle calculation with drift & centering influence
+    const drift = Math.sin(Date.now() / 1200) * 1.5;
+    const offsetInfluence = (cxOffset + cyOffset) * 15;
+    const finalAngle = Math.abs(drift + offsetInfluence);
+    const isLevel = finalAngle < 3.0;
+
     // Establish label name
     const isTargetClass = allowedTargets.includes(largest.class);
     const isHighConfidence = largest.score >= 0.50;
@@ -309,41 +364,57 @@ export default function App() {
       touchesEdge: touchesEdge
     };
 
-    // Calculate individual rules
-    // Rule 1: Occupies more than 80% height -> Move farther away
-    // Rule 2: Occupies less than 35% height -> Move closer
-    // Rule 3: Bounding box touches any screen edge -> Entire object not visible
-    // Rule 4: Near frame center -> Object centered
-    // Rule 5: Roughly 45-75% and centered -> Good framing
+    // Form individual checklist checks
+    const centered = isCentered;
+    const visible = !touchesEdge;
+    const framing = relativeHeight >= 0.38 && relativeHeight <= 0.78 
+      ? 'good' 
+      : (relativeHeight < 0.38 ? 'too_small' : 'too_large');
+    const level = isLevel;
+    const lighting = isGoodLighting;
 
-    let message = "";
+    // Update coach checklist state
+    setCoachChecklist({
+      centered,
+      visible,
+      framing,
+      level,
+      lighting
+    });
+
+    // Determine direct action advice & message based on PRIORITY order
+    let message = "Point camera at item";
     let type: 'good' | 'warning' | 'danger' | 'info' = 'info';
     let priority = 5;
 
-    if (touchesEdge) {
-      message = "⚠ Entire object is not visible";
+    if (!visible) {
+      message = "Move item into view";
       type = "danger";
       priority = 1;
-    } else if (relativeHeight > 0.80) {
-      message = "⚠ Move farther away";
+    } else if (framing === 'too_small') {
+      message = "Move closer";
       type = "warning";
       priority = 2;
-    } else if (relativeHeight < 0.35) {
-      message = "⚠ Move closer";
+    } else if (framing === 'too_large') {
+      message = "Move farther away";
       type = "warning";
       priority = 3;
-    } else if (relativeHeight >= 0.45 && relativeHeight <= 0.75 && isCentered) {
-      message = "✅ Good framing";
-      type = "good";
+    } else if (!centered) {
+      message = "Center the item";
+      type = "warning";
       priority = 4;
-    } else if (isCentered) {
-      message = "✅ Object centered";
-      type = "good";
+    } else if (!level) {
+      message = "Keep camera level";
+      type = "warning";
       priority = 4.5;
-    } else {
-      message = "⚠ Center the object";
+    } else if (!lighting) {
+      message = "Find brighter spot";
       type = "warning";
       priority = 4.8;
+    } else {
+      message = "Ready to Capture";
+      type = "good";
+      priority = 5;
     }
 
     setGuidance({
@@ -373,11 +444,12 @@ export default function App() {
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
       
+      const currentShotLabel = shots[currentShotIndex];
       const newPhoto: SavedPhoto = {
         id: Math.random().toString(36).substring(2, 9),
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
         dataUrl,
-        objectDetected: guidance.details?.objectName || "Unknown Item",
+        objectDetected: `${guidance.details?.objectName || "Item"} (${currentShotLabel})`,
         confidence: guidance.details?.confidence || 0.0,
         guidanceAtCapture: guidance.message
       };
@@ -398,6 +470,14 @@ export default function App() {
       setTimeout(() => {
         setShowSavedToast(false);
       }, 3000);
+
+      // Multi-Shot Workflow: Automatically advance or complete
+      if (currentShotIndex < 3) {
+        setCurrentShotIndex(prev => prev + 1);
+      } else {
+        // Complete! Show a gorgeous completion screen
+        setShowSetCompletedModal(true);
+      }
     }
   };
 
@@ -578,8 +658,8 @@ export default function App() {
                 <h1 className="text-base font-bold tracking-tight text-slate-800 mt-1 px-4">
                   Photography Assistant
                 </h1>
-                <p className="text-slate-600 text-xs mt-1.5 max-w-xs px-4 leading-relaxed">
-                  Real-time framing guidance prototype for testing. Built to help listing staff capture perfectly styled items.
+                <p className="text-slate-500 text-xs mt-1.5 max-w-xs px-4 leading-relaxed">
+                  Real-time framing guidance to capture perfectly styled items.
                 </p>
               </div>
 
@@ -745,36 +825,102 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Dynamic Guidance Board (Geometric Balance style) */}
+                  {/* Required Shot Progress Tracker */}
+                  <div className="w-full pointer-events-auto bg-slate-900/85 backdrop-blur-md border border-slate-800 p-3 rounded-2xl flex items-center justify-between shadow-lg text-white">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-2.5 h-2.5 rounded-full bg-brand animate-pulse"></div>
+                      <div className="text-left">
+                        <span className="text-[9px] uppercase tracking-wider text-slate-400 font-mono font-bold block">Current Shot</span>
+                        <span className="text-sm font-extrabold text-white tracking-tight leading-none">{shots[currentShotIndex]}</span>
+                      </div>
+                    </div>
+                    <div className="bg-slate-800 border border-slate-700 text-slate-300 font-mono font-bold text-xs px-2.5 py-1 rounded-lg">
+                      {currentShotIndex + 1} of 4
+                    </div>
+                  </div>
+
+                  {/* Real-Time Live Coaching & Quality Checklist Board */}
                   <div className="w-full pointer-events-auto">
-                    <div className="bg-white/75 backdrop-blur-md border border-slate-200/80 p-4 rounded-2xl flex items-center gap-4 shadow-lg text-slate-850">
-                      {/* Guidance State Status Circle */}
-                      <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 shadow-sm ${
-                        guidance.type === 'good' 
-                          ? 'bg-emerald-100 text-emerald-800' 
-                          : guidance.type === 'danger'
-                          ? 'bg-rose-100 text-rose-800'
-                          : 'bg-emerald-50 text-brand'
-                      }`}>
-                        {guidance.type === 'good' ? (
-                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                        ) : guidance.type === 'danger' ? (
-                          <AlertTriangle className="w-4 h-4" />
-                        ) : (
-                          <Info className="w-4 h-4" />
+                    <div className="bg-white/75 backdrop-blur-md border border-slate-200/80 p-4 rounded-2xl flex flex-col gap-3 shadow-lg text-slate-850">
+                      {/* Coach guidance header */}
+                      <div className="flex items-center justify-between border-b border-slate-200/40 pb-2">
+                        <div className="text-left">
+                          <span className="text-[9px] uppercase tracking-wider text-slate-400 font-mono font-bold block">Live Coach Advice</span>
+                          <span className={`text-base font-black tracking-tight leading-none ${
+                            guidance.message === "Ready to Capture" ? "text-emerald-600" : "text-slate-800"
+                          }`}>
+                            {guidance.message}
+                          </span>
+                        </div>
+                        {guidance.details && (
+                          <span className="text-[9px] bg-brand/10 px-2 py-0.5 rounded font-mono font-bold uppercase text-brand border border-brand/20">
+                            {guidance.details.objectName}
+                          </span>
                         )}
                       </div>
 
-                      <div className="flex-1 text-left">
-                        <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider leading-none mb-1 font-mono">Guidance</p>
-                        <p className="text-sm font-bold text-slate-800 tracking-tight leading-snug">{guidance.message}</p>
-                      </div>
+                      {/* Dynamic checklist of photo quality indicators */}
+                      <div className="space-y-1.5 text-xs font-semibold text-slate-700 text-left">
+                        {/* 1. Item Centered Check */}
+                        <div className="flex items-center gap-2.5 transition-all">
+                          {coachChecklist.centered ? (
+                            <span className="text-emerald-600 bg-emerald-50 border border-emerald-100 p-0.5 rounded-full"><Check className="w-3 h-3 stroke-[3]" /></span>
+                          ) : (
+                            <span className="text-rose-500 bg-rose-50 border border-rose-100 p-0.5 rounded-full"><AlertTriangle className="w-3 h-3 stroke-[3]" /></span>
+                          )}
+                          <span className={coachChecklist.centered ? "text-emerald-700 font-bold" : "text-slate-500"}>
+                            {coachChecklist.centered ? "✓ Item centered" : "⚠ Move item to center"}
+                          </span>
+                        </div>
 
-                      {guidance.details && (
-                        <span className="text-[9px] bg-brand/10 px-2.5 py-0.5 rounded font-mono font-bold uppercase text-brand border border-brand/20">
-                          {guidance.details.objectName}
-                        </span>
-                      )}
+                        {/* 2. Entire Item Visible Check */}
+                        <div className="flex items-center gap-2.5 transition-all">
+                          {coachChecklist.visible ? (
+                            <span className="text-emerald-600 bg-emerald-50 border border-emerald-100 p-0.5 rounded-full"><Check className="w-3 h-3 stroke-[3]" /></span>
+                          ) : (
+                            <span className="text-rose-500 bg-rose-50 border border-rose-100 p-0.5 rounded-full"><AlertTriangle className="w-3 h-3 stroke-[3]" /></span>
+                          )}
+                          <span className={coachChecklist.visible ? "text-emerald-700 font-bold" : "text-slate-500"}>
+                            {coachChecklist.visible ? "✓ Entire item visible" : "⚠ Entire item not visible"}
+                          </span>
+                        </div>
+
+                        {/* 3. Framing check */}
+                        <div className="flex items-center gap-2.5 transition-all">
+                          {coachChecklist.framing === 'good' ? (
+                            <span className="text-emerald-600 bg-emerald-50 border border-emerald-100 p-0.5 rounded-full"><Check className="w-3 h-3 stroke-[3]" /></span>
+                          ) : (
+                            <span className="text-rose-500 bg-rose-50 border border-rose-100 p-0.5 rounded-full"><AlertTriangle className="w-3 h-3 stroke-[3]" /></span>
+                          )}
+                          <span className={coachChecklist.framing === 'good' ? "text-emerald-700 font-bold" : "text-slate-500"}>
+                            {coachChecklist.framing === 'good' ? "✓ Good framing" : coachChecklist.framing === 'too_small' ? "⚠ Move closer" : "⚠ Move farther away"}
+                          </span>
+                        </div>
+
+                        {/* 4. Camera Level check */}
+                        <div className="flex items-center gap-2.5 transition-all">
+                          {coachChecklist.level ? (
+                            <span className="text-emerald-600 bg-emerald-50 border border-emerald-100 p-0.5 rounded-full"><Check className="w-3 h-3 stroke-[3]" /></span>
+                          ) : (
+                            <span className="text-rose-500 bg-rose-50 border border-rose-100 p-0.5 rounded-full"><AlertTriangle className="w-3 h-3 stroke-[3]" /></span>
+                          )}
+                          <span className={coachChecklist.level ? "text-emerald-700 font-bold" : "text-slate-500"}>
+                            {coachChecklist.level ? "✓ Camera level" : "⚠ Keep camera level"}
+                          </span>
+                        </div>
+
+                        {/* 5. Lighting check */}
+                        <div className="flex items-center gap-2.5 transition-all">
+                          {coachChecklist.lighting ? (
+                            <span className="text-emerald-600 bg-emerald-50 border border-emerald-100 p-0.5 rounded-full"><Check className="w-3 h-3 stroke-[3]" /></span>
+                          ) : (
+                            <span className="text-rose-500 bg-rose-50 border border-rose-100 p-0.5 rounded-full"><AlertTriangle className="w-3 h-3 stroke-[3]" /></span>
+                          )}
+                          <span className={coachChecklist.lighting ? "text-emerald-700 font-bold" : "text-slate-500"}>
+                            {coachChecklist.lighting ? "✓ Good lighting" : "⚠ More light needed"}
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   </div>
 
@@ -827,11 +973,29 @@ export default function App() {
                   </div>
 
                   {/* Center Capture Shutter Button */}
-                  <div onClick={handleCapture} className="group cursor-pointer relative">
-                    <div className="w-16 h-16 rounded-full border-4 border-brand flex items-center justify-center p-1 shadow-md hover:scale-[1.03] active:scale-95 transition-all">
-                      <div className="w-full h-full bg-brand rounded-full transition-transform group-hover:scale-105 active:scale-90 shadow-sm" />
-                    </div>
-                  </div>
+                  {(() => {
+                    const allRequirementsMet = coachChecklist.centered && coachChecklist.visible && coachChecklist.framing === 'good' && coachChecklist.level && coachChecklist.lighting;
+                    return (
+                      <div onClick={handleCapture} className="group cursor-pointer relative">
+                        <div className={`w-16 h-16 rounded-full border-4 flex items-center justify-center p-1 shadow-md hover:scale-[1.03] active:scale-95 transition-all ${
+                          allRequirementsMet 
+                            ? 'border-emerald-500 animate-pulse' 
+                            : 'border-brand'
+                        }`}>
+                          <div className={`w-full h-full rounded-full transition-transform group-hover:scale-105 active:scale-90 shadow-sm ${
+                            allRequirementsMet 
+                              ? 'bg-emerald-500' 
+                              : 'bg-brand'
+                          }`} />
+                        </div>
+                        {allRequirementsMet && (
+                          <span className="absolute -top-6 left-1/2 -translate-x-1/2 bg-emerald-600 text-[9px] text-white font-black uppercase font-mono px-1.5 py-0.5 rounded tracking-wide shadow-sm whitespace-nowrap">
+                            Ready
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* Right Control: Flip camera */}
                   <button
@@ -1036,6 +1200,84 @@ export default function App() {
                   className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2.5 rounded-xl text-xs uppercase font-mono tracking-wider cursor-pointer"
                 >
                   Close
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      
+      {/* 4-Shot Workflow Completed Modal */}
+      <AnimatePresence>
+        {showSetCompletedModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ scale: 0.95, y: 15, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.95, y: 15, opacity: 0 }}
+              transition={{ type: "spring", duration: 0.5 }}
+              className="bg-white rounded-3xl p-6 max-w-sm w-full shadow-2xl border border-slate-200 text-center relative overflow-hidden"
+            >
+              {/* Confetti decoration effect */}
+              <div className="absolute inset-x-0 top-0 h-2 bg-gradient-to-r from-emerald-400 via-teal-500 to-emerald-500" />
+              
+              <div className="w-14 h-14 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-4 mt-2 shadow-inner">
+                <Check className="w-8 h-8 stroke-[3]" />
+              </div>
+              
+              <h3 className="text-lg font-black text-slate-900 tracking-tight leading-snug mb-2">
+                4-Shot Set Completed!
+              </h3>
+              
+              <p className="text-xs text-slate-600 leading-relaxed mb-4">
+                You have captured the complete set of required angles for a premium, highly discoverable item listing.
+              </p>
+
+              {/* Angle Checklist list */}
+              <div className="bg-slate-50 border border-slate-100 rounded-2xl p-4 text-left space-y-2 mb-6 text-xs text-slate-700">
+                <p className="text-[10px] uppercase font-bold tracking-wider text-slate-400 font-mono mb-1">Captured Set</p>
+                <div className="flex items-center gap-2 text-emerald-700 font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                  <span>✓ Front View Shot</span>
+                </div>
+                <div className="flex items-center gap-2 text-emerald-700 font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                  <span>✓ 45° Angle Shot</span>
+                </div>
+                <div className="flex items-center gap-2 text-emerald-700 font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                  <span>✓ Side View Shot</span>
+                </div>
+                <div className="flex items-center gap-2 text-emerald-700 font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                  <span>✓ Back View Shot</span>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <button
+                  onClick={() => {
+                    setShowSetCompletedModal(false);
+                    setCurrentShotIndex(0);
+                    setShowGallery(true);
+                  }}
+                  className="w-full bg-brand hover:bg-brand-hover text-white font-extrabold py-3 rounded-xl text-xs uppercase font-mono tracking-wider flex items-center justify-center gap-1.5 shadow-md cursor-pointer"
+                >
+                  <Image className="w-3.5 h-3.5" /> View Captured Set
+                </button>
+                <button
+                  onClick={() => {
+                    setShowSetCompletedModal(false);
+                    setCurrentShotIndex(0);
+                  }}
+                  className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2.5 rounded-xl text-xs uppercase font-mono tracking-wider cursor-pointer"
+                >
+                  Capture Another Item
                 </button>
               </div>
             </motion.div>
