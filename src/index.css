@@ -4,14 +4,16 @@
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-brand: #085420;
+  --color-brand-hover: #053b16;
 }
 
-/* Base custom styles to simulate a high-quality camera app look and feel */
+/* Base custom styles for light theme look and feel */
 body {
   margin: 0;
   padding: 0;
-  background-color: #0a0a0a;
-  color: #f5f5f5;
+  background-color: #f8fafc;
+  color: #0f172a;
   font-family: var(--font-sans);
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;

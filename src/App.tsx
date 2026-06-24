@@ -17,6 +17,7 @@ export default function App() {
   // Camera state
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [cameraPermission, setCameraPermission] = useState<'prompt' | 'granted' | 'denied'>('prompt');
+  const [cameraError, setCameraError] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('environment');
   const [videoDimensions, setVideoDimensions] = useState({ width: 0, height: 0 });
   const [stream, setStream] = useState<MediaStream | null>(null);
@@ -38,6 +39,7 @@ export default function App() {
   const [showSavedToast, setShowSavedToast] = useState(false);
   const [lastSavedPhoto, setLastSavedPhoto] = useState<SavedPhoto | null>(null);
   const [showGallery, setShowGallery] = useState(false);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
   
   // Camera Shutter Flash effect
   const [isFlashing, setIsFlashing] = useState(false);
@@ -46,8 +48,34 @@ export default function App() {
   const modelRef = useRef<cocoSsd.ObjectDetection | null>(null);
   const detectionIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  // 1. Initialize TensorFlow.js and COCO-SSD on mount
+  // 1. Initialize TensorFlow.js and COCO-SSD on mount + window error prevention listeners
   useEffect(() => {
+    // Intercept "Script error." dynamically which can pop up from cross-origin scripts/loaders in browser sandboxes
+    const handleError = (event: ErrorEvent) => {
+      if (event.message === 'Script error.' || event.message?.includes('Script error')) {
+        console.warn('Caught cross-origin Script error gracefully:', event);
+        event.preventDefault();
+        return true;
+      }
+    };
+    
+    const handleRejection = (event: PromiseRejectionEvent) => {
+      console.warn('Unhandled promise rejection caught gracefully:', event.reason);
+      const reasonStr = String(event.reason?.message || event.reason || '');
+      if (
+        reasonStr.includes('fetch') || 
+        reasonStr.includes('model') || 
+        reasonStr.includes('CORS') || 
+        reasonStr.includes('Tensor') || 
+        reasonStr.includes('WebGL')
+      ) {
+        event.preventDefault();
+      }
+    };
+
+    window.addEventListener('error', handleError);
+    window.addEventListener('unhandledrejection', handleRejection);
+
     async function loadModel() {
       try {
         setIsModelLoading(true);
@@ -88,12 +116,26 @@ export default function App() {
     } catch (e) {
       console.warn("Could not read from localStorage:", e);
     }
+
+    return () => {
+      window.removeEventListener('error', handleError);
+      window.removeEventListener('unhandledrejection', handleRejection);
+    };
   }, []);
 
   // 2. Manage the Camera Stream
   const startCamera = async (currentFacingMode = facingMode) => {
     // If there is an existing stream, stop it first
     stopCamera();
+    setCameraError(null);
+
+    // Guard against unsupported environment or missing mediaDevices in iframe sandboxes
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      console.error("Camera API not supported or disabled in this iframe/context.");
+      setCameraPermission('denied');
+      setCameraError("Camera capture is not supported or permission is blocked in this browser frame context. Please open the app in a new tab to grant camera access!");
+      return;
+    }
 
     const constraints = {
       video: {
@@ -125,7 +167,7 @@ export default function App() {
     } catch (error) {
       console.error("Camera access failed:", error);
       setCameraPermission('denied');
-      alert("Could not access your camera. Please ensure camera permissions are enabled in your settings.");
+      setCameraError("Could not access your camera. Please ensure camera permissions are granted and you are using a secure connection (HTTPS). If this is an iframe, click 'Open in new tab'!");
     }
   };
 
@@ -372,11 +414,10 @@ export default function App() {
   };
 
   const clearAllPhotos = () => {
-    if (window.confirm("Delete all captured photos from memory?")) {
-      setSavedPhotos([]);
-      setLastSavedPhoto(null);
-      localStorage.removeItem('cj_prototype_photos');
-    }
+    setSavedPhotos([]);
+    setLastSavedPhoto(null);
+    localStorage.removeItem('cj_prototype_photos');
+    setShowClearConfirm(false);
   };
 
   // Handle switching screen
@@ -391,45 +432,45 @@ export default function App() {
   };
 
   return (
-    <div className="relative min-h-screen w-full bg-[#0F0F0F] text-white font-sans flex items-center justify-center overflow-hidden">
+    <div className="relative min-h-screen w-full bg-slate-50 text-slate-800 font-sans flex items-center justify-center overflow-hidden">
       
       {/* Background Decorative Blurry Glows */}
-      <div className="absolute top-[-10%] left-[-10%] w-[400px] h-[400px] bg-emerald-900/10 rounded-full blur-[120px] pointer-events-none" />
-      <div className="absolute bottom-[-10%] right-[-10%] w-[400px] h-[400px] bg-yellow-900/10 rounded-full blur-[120px] pointer-events-none" />
+      <div className="absolute top-[-10%] left-[-10%] w-[400px] h-[400px] bg-emerald-600/5 rounded-full blur-[120px] pointer-events-none" />
+      <div className="absolute bottom-[-10%] right-[-10%] w-[400px] h-[400px] bg-brand/5 rounded-full blur-[120px] pointer-events-none" />
 
       {/* DESKTOP LEFT SIDEBAR: Brand & Info (Visible on large screens) */}
       <div className="hidden lg:flex absolute left-8 xl:left-12 top-12 bottom-12 w-64 flex-col justify-between pointer-events-none z-10 text-left">
         <div>
           {/* Logo Area */}
           <div className="flex items-center gap-3 mb-8 pointer-events-auto">
-            <div className="w-10 h-10 bg-yellow-500 rounded flex items-center justify-center font-black text-black text-xl shadow-md">CJ</div>
+            <div className="w-10 h-10 bg-brand rounded flex items-center justify-center font-black text-white text-xl shadow-md">CJ</div>
             <div className="leading-none">
-              <h2 className="font-bold text-xs tracking-widest uppercase text-yellow-500">Construction</h2>
-              <h2 className="font-bold text-xs tracking-widest uppercase text-white">Junction</h2>
+              <h2 className="font-bold text-xs tracking-widest uppercase text-brand">Construction</h2>
+              <h2 className="font-bold text-xs tracking-widest uppercase text-slate-800">Junction</h2>
             </div>
           </div>
           
           {/* Project Details */}
           <div className="space-y-6">
             <div>
-              <span className="text-[10px] uppercase tracking-widest text-zinc-500 block mb-1 font-mono">Project</span>
-              <p className="text-sm font-semibold text-zinc-200">FrameGuide AI Prototype</p>
+              <span className="text-[10px] uppercase tracking-widest text-slate-400 block mb-1 font-mono">Project</span>
+              <p className="text-sm font-semibold text-slate-700">FrameGuide AI Prototype</p>
             </div>
             <div>
-              <span className="text-[10px] uppercase tracking-widest text-zinc-500 block mb-1 font-mono">Session ID</span>
-              <p className="text-xs font-mono text-zinc-300 bg-zinc-900/80 border border-zinc-800/60 px-2 py-1 rounded inline-block">
+              <span className="text-[10px] uppercase tracking-widest text-slate-400 block mb-1 font-mono">Session ID</span>
+              <p className="text-xs font-mono text-slate-600 bg-white border border-slate-200 px-2 py-1 rounded inline-block shadow-sm">
                 CJ-TEST-2024-05A
               </p>
             </div>
-            <div className="pt-4 border-t border-zinc-800">
-              <p className="text-xs leading-relaxed text-zinc-400">
+            <div className="pt-4 border-t border-slate-200">
+              <p className="text-xs leading-relaxed text-slate-500">
                 A real-time guidance system for non-trained employees to capture high-quality product imagery. Runs 100% locally on-device.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="text-[10px] tracking-[0.2em] font-mono text-zinc-600">
+        <div className="text-[10px] tracking-[0.2em] font-mono text-slate-400">
           INFERENCE ENGINE V1.0.2
         </div>
       </div>
@@ -438,35 +479,35 @@ export default function App() {
       <div className="hidden lg:flex absolute right-8 xl:right-12 top-12 bottom-12 w-64 flex-col justify-between pointer-events-auto z-10 text-left">
         <div className="space-y-8">
           <div>
-            <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-widest mb-4 font-mono">Research Controls</h3>
+            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-4 font-mono">Research Controls</h3>
             <div className="space-y-3">
               {/* Overlay Mode Switch */}
               <div 
                 onClick={() => setResearchMode(!researchMode)}
-                className="flex items-center justify-between p-3 bg-zinc-900/80 rounded-xl border border-zinc-800 cursor-pointer hover:bg-zinc-800/80 transition-all shadow-sm group"
+                className="flex items-center justify-between p-3 bg-white rounded-xl border border-slate-200 cursor-pointer hover:bg-slate-50/80 transition-all shadow-sm group"
               >
-                <span className="text-xs font-semibold text-zinc-300 group-hover:text-white transition-colors">Overlay HUD telemetry</span>
+                <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-950 transition-colors">Overlay HUD telemetry</span>
                 <div className={`w-10 h-5 rounded-full flex items-center px-0.5 transition-all duration-300 ${
-                  researchMode ? "bg-yellow-500 justify-end" : "bg-zinc-850 justify-start border border-zinc-800"
+                  researchMode ? "bg-brand justify-end" : "bg-slate-200 justify-start border border-slate-300"
                 }`}>
-                  <div className="w-3.5 h-3.5 bg-black rounded-full shadow" />
+                  <div className="w-3.5 h-3.5 bg-white rounded-full shadow-sm" />
                 </div>
               </div>
               
-              <div className="p-3 bg-zinc-900/40 rounded-xl border border-zinc-850 text-[11px] text-zinc-400 leading-relaxed">
+              <div className="p-3 bg-slate-100 rounded-xl border border-slate-200/80 text-[11px] text-slate-500 leading-relaxed">
                 Moderators can toggle real-time coverage grids and bounding measurements on the fly.
               </div>
             </div>
           </div>
 
           <div>
-            <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-widest mb-3 font-mono flex items-center justify-between">
+            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3 font-mono flex items-center justify-between">
               <span>Captured Items</span>
-              <span className="text-[10px] font-mono text-zinc-600">({savedPhotos.length})</span>
+              <span className="text-[10px] font-mono text-slate-500">({savedPhotos.length})</span>
             </h3>
             
             {savedPhotos.length === 0 ? (
-              <div className="aspect-[2/1] bg-zinc-900/40 rounded-xl border border-dashed border-zinc-800 flex items-center justify-center text-zinc-600 font-bold text-xs uppercase tracking-wider">
+              <div className="aspect-[2/1] bg-slate-100/50 rounded-xl border border-dashed border-slate-250 flex items-center justify-center text-slate-400 font-bold text-xs uppercase tracking-wider">
                 EMPTY
               </div>
             ) : (
@@ -475,7 +516,7 @@ export default function App() {
                   <div 
                     key={photo.id}
                     onClick={() => setShowGallery(true)}
-                    className="aspect-square bg-zinc-800 rounded-lg border border-zinc-750 overflow-hidden relative cursor-pointer group"
+                    className="aspect-square bg-slate-100 rounded-lg border border-slate-200 overflow-hidden relative cursor-pointer group"
                   >
                     <img src={photo.dataUrl} className="w-full h-full object-cover group-hover:scale-105 transition-all" />
                     <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all">
@@ -486,10 +527,10 @@ export default function App() {
                 {savedPhotos.length > 4 && (
                   <div 
                     onClick={() => setShowGallery(true)}
-                    className="aspect-square bg-zinc-900 rounded-lg border border-zinc-800 flex flex-col items-center justify-center text-zinc-400 font-bold text-xs cursor-pointer hover:bg-zinc-850"
+                    className="aspect-square bg-slate-100 rounded-lg border border-slate-200 flex flex-col items-center justify-center text-slate-500 font-bold text-xs cursor-pointer hover:bg-slate-200"
                   >
                     <span>+{savedPhotos.length - 4}</span>
-                    <span className="text-[9px] uppercase text-zinc-500 font-normal">More</span>
+                    <span className="text-[9px] uppercase text-slate-400 font-normal">More</span>
                   </div>
                 )}
               </div>
@@ -497,7 +538,7 @@ export default function App() {
           </div>
         </div>
 
-        <div className="text-[10px] tracking-[0.2em] font-mono text-zinc-600 text-right">
+        <div className="text-[10px] tracking-[0.2em] font-mono text-slate-400 text-right">
           COCO-SSD / WEB GL
         </div>
       </div>
@@ -516,93 +557,41 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="flex-1 flex flex-col items-center justify-between p-6 w-full text-center h-full relative z-10"
+              className="flex-1 flex flex-col items-center justify-between p-6 w-full text-center h-full relative z-10 bg-slate-50 text-slate-800"
             >
               {/* Top Spacing to avoid notch */}
               <div className="w-full pt-8 flex flex-col items-center">
                 {/* Construction Junction Stencil Logo Vibe */}
                 <div className="relative mb-5 mt-2">
-                  <div className="bg-yellow-500 text-black font-black text-2xl px-3 py-1.5 tracking-tighter uppercase transform -rotate-1 shadow-lg inline-block">
+                  <div className="bg-brand text-white font-black text-2xl px-3 py-1.5 tracking-tighter uppercase transform -rotate-1 shadow-md inline-block">
                     CONSTRUCTION
                   </div>
-                  <div className="bg-zinc-900 text-yellow-500 font-extrabold text-xl px-2.5 py-0.5 tracking-wider uppercase transform rotate-2 border border-yellow-500 mt-1 inline-block shadow-md">
+                  <div className="bg-white text-brand font-extrabold text-xl px-2.5 py-0.5 tracking-wider uppercase transform rotate-2 border border-brand mt-1 inline-block shadow-sm">
                     JUNCTION
                   </div>
                 </div>
-                <p className="text-zinc-500 text-[10px] uppercase tracking-widest font-bold">
+                <p className="text-slate-500 text-[10px] uppercase tracking-widest font-bold">
                   Nonprofit Reuse Store
                 </p>
-                <div className="h-[1px] w-12 bg-zinc-800 my-4"></div>
+                <div className="h-[1px] w-12 bg-slate-200 my-4"></div>
                 
-                <h1 className="text-base font-bold tracking-tight text-white mt-1 px-4">
+                <h1 className="text-base font-bold tracking-tight text-slate-800 mt-1 px-4">
                   Photography Assistant
                 </h1>
-                <p className="text-zinc-400 text-xs mt-1.5 max-w-xs px-4 leading-relaxed">
+                <p className="text-slate-600 text-xs mt-1.5 max-w-xs px-4 leading-relaxed">
                   Real-time framing guidance prototype for testing. Built to help listing staff capture perfectly styled items.
                 </p>
               </div>
 
-              {/* Model Status Board */}
-              <div className="w-full bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-4 flex flex-col items-center shadow-inner">
-                <div className="flex items-center gap-1.5 mb-2">
-                  <Layers className="w-4 h-4 text-yellow-500" />
-                  <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest font-mono">
-                    Local Device Inference
-                  </span>
-                </div>
-                
-                {isModelLoading ? (
-                  <div className="w-full flex flex-col items-center">
-                    <div className="w-full bg-zinc-850 h-1.5 rounded-full overflow-hidden mb-2">
-                      <div 
-                        className="bg-yellow-500 h-full transition-all duration-300 ease-out"
-                        style={{ width: `${modelLoadingProgress}%` }}
-                      />
-                    </div>
-                    <span className="text-[11px] text-zinc-500 animate-pulse font-mono">
-                      Loading model ({modelLoadingProgress}%)
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center">
-                    <div className="flex items-center gap-1.5 text-emerald-400 font-bold text-xs font-mono uppercase tracking-wide">
-                      <Check className="w-3.5 h-3.5 bg-emerald-500/15 rounded-full p-0.5" />
-                      COCO-SSD Framework Loaded
-                    </div>
-                    <p className="text-[10px] text-zinc-500 mt-1 text-center">
-                      Runs 100% locally with high-speed WebGL fallback. No data leaves your phone.
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              {/* Supported items guide */}
-              <div className="w-full bg-zinc-950/40 rounded-xl p-3.5 border border-zinc-900 text-left">
-                <h3 className="text-[10px] font-extrabold uppercase tracking-widest text-zinc-500 mb-2.5 flex items-center gap-1.5 font-mono">
-                  <Sparkles className="w-3 h-3 text-yellow-500" /> Calibration Targets
-                </h3>
-                <div className="grid grid-cols-2 gap-1.5 text-xs text-zinc-300">
-                  <div className="flex items-center gap-1.5 px-2 py-1 bg-zinc-900/60 rounded">
-                    <span className="w-1 h-1 rounded-full bg-yellow-500"></span> Chair
-                  </div>
-                  <div className="flex items-center gap-1.5 px-2 py-1 bg-zinc-900/60 rounded">
-                    <span className="w-1 h-1 rounded-full bg-yellow-500"></span> Couch / Sofa
-                  </div>
-                  <div className="flex items-center gap-1.5 px-2 py-1 bg-zinc-900/60 rounded">
-                    <span className="w-1 h-1 rounded-full bg-yellow-500"></span> Table / Desk
-                  </div>
-                  <div className="flex items-center gap-1.5 px-2 py-1 bg-zinc-900/60 rounded">
-                    <span className="w-1 h-1 rounded-full bg-yellow-500"></span> TV / Laptop
-                  </div>
-                </div>
-              </div>
+              {/* Center spacer to keep the layout balanced */}
+              <div className="flex-1" />
 
               {/* Trigger Footer */}
               <div className="w-full pb-4 flex flex-col gap-3">
                 <button
                   disabled={isModelLoading}
                   onClick={navigateToCamera}
-                  className="w-full bg-yellow-500 hover:bg-yellow-600 disabled:bg-zinc-800 disabled:text-zinc-600 text-black font-extrabold py-3.5 px-6 rounded-2xl shadow-xl active:scale-[0.98] transition-all flex items-center justify-center gap-2 text-sm cursor-pointer tracking-wider uppercase font-mono"
+                  className="w-full bg-brand hover:bg-brand-hover disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold py-3.5 px-6 rounded-2xl shadow-md active:scale-[0.98] transition-all flex items-center justify-center gap-2 text-sm cursor-pointer tracking-wider uppercase font-mono"
                 >
                   <Camera className="w-4 h-4 stroke-[2.5]" />
                   Start Camera
@@ -611,12 +600,34 @@ export default function App() {
                 {savedPhotos.length > 0 && (
                   <button
                     onClick={() => setShowGallery(true)}
-                    className="w-full bg-zinc-900 hover:bg-zinc-800 text-zinc-300 font-bold py-3 px-6 rounded-2xl border border-zinc-800 flex items-center justify-center gap-2 text-xs uppercase font-mono cursor-pointer"
+                    className="w-full bg-white hover:bg-slate-50 text-slate-700 font-bold py-3 px-6 rounded-2xl border border-slate-200 flex items-center justify-center gap-2 text-xs uppercase font-mono cursor-pointer shadow-sm"
                   >
                     <Image className="w-3.5 h-3.5" />
                     View Captures ({savedPhotos.length})
                   </button>
                 )}
+
+                {/* Simplified Local Device Inference Status at the very bottom */}
+                <div className="text-[10px] text-slate-500 font-mono mt-1 flex flex-col items-center justify-center gap-1 w-full">
+                  {isModelLoading ? (
+                    <div className="flex flex-col items-center w-2/3">
+                      <span className="text-slate-400 font-mono animate-pulse mb-1">
+                        Loading AI model ({modelLoadingProgress}%)
+                      </span>
+                      <div className="w-full bg-slate-200 h-1 rounded-full overflow-hidden">
+                        <div 
+                          className="bg-brand h-full transition-all duration-300 ease-out"
+                          style={{ width: `${modelLoadingProgress}%` }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 text-emerald-600 font-semibold uppercase tracking-wider text-[9px]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                      <span>On-Device AI Engine Active</span>
+                    </div>
+                  )}
+                </div>
               </div>
             </motion.div>
           )}
@@ -627,10 +638,10 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="flex-1 flex flex-col h-full overflow-hidden bg-black select-none relative"
+              className="flex-1 flex flex-col h-full overflow-hidden bg-slate-100 select-none relative"
             >
               {/* Camera Viewport Area */}
-              <div className="relative flex-1 bg-zinc-950 flex items-center justify-center overflow-hidden">
+              <div className="relative flex-1 bg-slate-950 flex items-center justify-center overflow-hidden">
                 
                 {/* HTML5 Video Element */}
                 <video
@@ -662,11 +673,15 @@ export default function App() {
                     const height = `${(bh / videoH) * 100}%`;
 
                     // Geometric Balance Colors & Shadows
-                    let boxStyleClass = "border-yellow-500 bg-yellow-500/5 text-yellow-500 shadow-[0_0_20px_rgba(234,179,8,0.25)]";
+                    let boxStyleClass = "border-brand bg-brand/5 text-brand shadow-[0_0_20px_rgba(8,84,32,0.25)]";
+                    let labelStyleClass = "bg-brand text-white border-brand/20";
+
                     if (guidance.type === 'good') {
                       boxStyleClass = "border-emerald-500 bg-emerald-500/5 text-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.4)]";
+                      labelStyleClass = "bg-emerald-600 text-white border-emerald-500/20";
                     } else if (guidance.type === 'danger') {
                       boxStyleClass = "border-rose-500 bg-rose-500/5 text-rose-500 shadow-[0_0_20px_rgba(244,63,94,0.4)]";
+                      labelStyleClass = "bg-rose-600 text-white border-rose-500/20";
                     }
 
                     // Establish Name
@@ -684,16 +699,16 @@ export default function App() {
                         style={{ left, top, width, height }}
                       >
                         {/* Display Label Badge matching theme */}
-                        <div className="absolute -top-7 left-0 bg-black text-white text-[10px] font-extrabold px-2 py-0.5 rounded uppercase border border-zinc-800 backdrop-blur-md flex items-center gap-1 shadow-md">
+                        <div className={`absolute -top-7 left-0 text-[10px] font-extrabold px-2 py-0.5 rounded uppercase border backdrop-blur-md flex items-center gap-1 shadow-sm ${labelStyleClass}`}>
                           <span>{label}</span>
-                          <span className="opacity-60 text-[9px] font-mono">{Math.round(pred.score * 100)}%</span>
+                          <span className="opacity-75 text-[9px] font-mono">{Math.round(pred.score * 100)}%</span>
                         </div>
                       </div>
                     );
                   })}
                 </div>
 
-                {/* 3. FLOATING GUIDANCE CARD (Matching bg-black/60 backdrop-blur-md border border-white/20 theme) */}
+                {/* 3. FLOATING GUIDANCE CARD (Matching bg-white/95 backdrop-blur-md theme) */}
                 <div className="absolute top-10 left-4 right-4 z-20 flex flex-col gap-2">
                   
                   {/* Header Row */}
@@ -701,7 +716,7 @@ export default function App() {
                     {/* Back button */}
                     <button
                       onClick={navigateToLanding}
-                      className="p-2.5 bg-black/70 backdrop-blur-md rounded-full text-zinc-300 hover:text-white border border-zinc-800 active:scale-95 transition-all cursor-pointer"
+                      className="p-2.5 bg-white/90 backdrop-blur-md rounded-full text-slate-700 hover:text-slate-950 border border-slate-200 active:scale-95 transition-all cursor-pointer shadow-md"
                     >
                       <ChevronRight className="w-5 h-5 rotate-180" />
                     </button>
@@ -710,10 +725,10 @@ export default function App() {
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => setResearchMode(!researchMode)}
-                        className={`p-2.5 rounded-full border transition-all active:scale-95 cursor-pointer backdrop-blur-md ${
+                        className={`p-2.5 rounded-full border transition-all active:scale-95 cursor-pointer backdrop-blur-md shadow-md ${
                           researchMode 
-                            ? "bg-yellow-500 text-black border-yellow-500" 
-                            : "bg-black/70 text-zinc-400 border-zinc-800 hover:text-white"
+                            ? "bg-brand text-white border-brand" 
+                            : "bg-white/90 text-slate-600 border-slate-200 hover:text-slate-900"
                         }`}
                         title="Toggle Telemetry"
                       >
@@ -722,7 +737,7 @@ export default function App() {
 
                       <button
                         onClick={toggleCameraFacing}
-                        className="p-2.5 bg-black/70 backdrop-blur-md rounded-full text-zinc-300 hover:text-white border border-zinc-800 active:scale-95 transition-all cursor-pointer"
+                        className="p-2.5 bg-white/90 backdrop-blur-md rounded-full text-slate-700 hover:text-slate-950 border border-slate-200 active:scale-95 transition-all cursor-pointer shadow-md"
                         title="Rotate camera"
                       >
                         <RefreshCw className="w-4 h-4" />
@@ -732,14 +747,14 @@ export default function App() {
 
                   {/* Dynamic Guidance Board (Geometric Balance style) */}
                   <div className="w-full pointer-events-auto">
-                    <div className="bg-black/60 backdrop-blur-md border border-white/20 p-4 rounded-2xl flex items-center gap-4 shadow-xl">
+                    <div className="bg-white/75 backdrop-blur-md border border-slate-200/80 p-4 rounded-2xl flex items-center gap-4 shadow-lg text-slate-850">
                       {/* Guidance State Status Circle */}
-                      <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                      <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 shadow-sm ${
                         guidance.type === 'good' 
-                          ? 'bg-emerald-500 text-black' 
+                          ? 'bg-emerald-100 text-emerald-800' 
                           : guidance.type === 'danger'
-                          ? 'bg-rose-500 text-white'
-                          : 'bg-yellow-500 text-black'
+                          ? 'bg-rose-100 text-rose-800'
+                          : 'bg-emerald-50 text-brand'
                       }`}>
                         {guidance.type === 'good' ? (
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
@@ -751,12 +766,12 @@ export default function App() {
                       </div>
 
                       <div className="flex-1 text-left">
-                        <p className="text-[10px] text-white/60 uppercase font-bold tracking-wider leading-none mb-1 font-mono">Guidance</p>
-                        <p className="text-base font-bold text-white tracking-tight">{guidance.message}</p>
+                        <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider leading-none mb-1 font-mono">Guidance</p>
+                        <p className="text-sm font-bold text-slate-800 tracking-tight leading-snug">{guidance.message}</p>
                       </div>
 
                       {guidance.details && (
-                        <span className="text-[9px] bg-white/10 px-2 py-0.5 rounded font-mono font-bold uppercase text-white/80 border border-white/5">
+                        <span className="text-[9px] bg-brand/10 px-2.5 py-0.5 rounded font-mono font-bold uppercase text-brand border border-brand/20">
                           {guidance.details.objectName}
                         </span>
                       )}
@@ -770,17 +785,17 @@ export default function App() {
                         initial={{ opacity: 0, y: -10 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: -10 }}
-                        className="w-full bg-black/80 backdrop-blur-sm p-3.5 rounded-xl border border-zinc-700 text-[10px] font-mono leading-tight space-y-1 text-left text-zinc-300 pointer-events-auto shadow-lg"
+                        className="w-full bg-white/75 backdrop-blur-md p-3.5 rounded-xl border border-slate-200 text-[10px] font-mono leading-tight space-y-1 text-left text-slate-700 pointer-events-auto shadow-md"
                       >
                         {guidance.details ? (
                           <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-                            <p><span className="text-zinc-500">OBJ:</span> {guidance.details.objectName.toUpperCase()}</p>
-                            <p><span className="text-zinc-500">CONF:</span> {guidance.details.confidence.toFixed(2)}</p>
-                            <p><span className="text-zinc-500">COV:</span> {guidance.details.coverage}%</p>
-                            <p><span className="text-zinc-500">CNTR:</span> {guidance.details.centered ? "YES" : "NO"}</p>
+                            <p><span className="text-slate-400 font-bold">OBJ:</span> {guidance.details.objectName.toUpperCase()}</p>
+                            <p><span className="text-slate-400 font-bold">CONF:</span> {guidance.details.confidence.toFixed(2)}</p>
+                            <p><span className="text-slate-400 font-bold">COV:</span> {guidance.details.coverage}%</p>
+                            <p><span className="text-slate-400 font-bold">CNTR:</span> {guidance.details.centered ? "YES" : "NO"}</p>
                           </div>
                         ) : (
-                          <div className="text-center text-zinc-500 italic py-1">
+                          <div className="text-center text-slate-400 italic py-1">
                             No telemetry reading available
                           </div>
                         )}
@@ -790,10 +805,10 @@ export default function App() {
                 </div>
 
                 {/* 5. CAMERA CONTROLS BOTTOM RAIL (Matching Geometric Balance style) */}
-                <div className="absolute bottom-0 left-0 right-0 h-28 bg-gradient-to-t from-black to-transparent flex items-center justify-around px-8 z-30 pointer-events-auto">
+                <div className="absolute bottom-0 left-0 right-0 h-28 bg-white/90 backdrop-blur-md border-t border-slate-200/80 flex items-center justify-around px-8 z-30 pointer-events-auto shadow-[0_-4px_20px_rgba(0,0,0,0.03)]">
                   
                   {/* Left Control Button: Gallery preview or Placeholder */}
-                  <div className="w-10 h-10 rounded-full bg-zinc-800 flex items-center justify-center border border-zinc-700 hover:bg-zinc-750 transition-all">
+                  <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center border border-slate-200 hover:bg-slate-200 transition-all shadow-sm">
                     {lastSavedPhoto ? (
                       <button 
                         onClick={() => setShowGallery(true)}
@@ -804,7 +819,7 @@ export default function App() {
                     ) : (
                       <button 
                         onClick={() => setShowGallery(true)}
-                        className="w-full h-full flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer"
+                        className="w-full h-full flex items-center justify-center text-slate-500 hover:text-slate-800 cursor-pointer"
                       >
                         <Image className="w-4.5 h-4.5" />
                       </button>
@@ -813,17 +828,17 @@ export default function App() {
 
                   {/* Center Capture Shutter Button */}
                   <div onClick={handleCapture} className="group cursor-pointer relative">
-                    <div className="w-16 h-16 rounded-full border-4 border-white flex items-center justify-center p-1 shadow-lg shadow-white/10 active:scale-95 transition-all">
-                      <div className="w-full h-full bg-white rounded-full transition-transform group-hover:scale-105 active:scale-90" />
+                    <div className="w-16 h-16 rounded-full border-4 border-brand flex items-center justify-center p-1 shadow-md hover:scale-[1.03] active:scale-95 transition-all">
+                      <div className="w-full h-full bg-brand rounded-full transition-transform group-hover:scale-105 active:scale-90 shadow-sm" />
                     </div>
                   </div>
 
                   {/* Right Control: Flip camera */}
                   <button
                     onClick={toggleCameraFacing}
-                    className="w-10 h-10 rounded-full bg-zinc-800 flex items-center justify-center border border-zinc-700 text-white hover:bg-zinc-750 active:scale-95 transition-all cursor-pointer"
+                    className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-200 active:scale-95 transition-all cursor-pointer shadow-sm"
                   >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
                   </button>
                 </div>
 
@@ -840,14 +855,14 @@ export default function App() {
             initial={{ opacity: 0, y: 50 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
-            className="fixed bottom-24 md:bottom-28 left-1/2 -translate-x-1/2 z-50 bg-zinc-900 border border-emerald-500/50 backdrop-blur-xl px-4 py-2.5 rounded-xl flex items-center gap-3 shadow-xl text-xs"
+            className="fixed bottom-24 md:bottom-28 left-1/2 -translate-x-1/2 z-50 bg-white border border-slate-250 backdrop-blur-xl px-4 py-2.5 rounded-xl flex items-center gap-3 shadow-lg text-xs text-slate-800"
           >
-            <div className="bg-emerald-500 text-black p-1 rounded-full">
+            <div className="bg-emerald-100 text-emerald-800 p-1 rounded-full shadow-sm">
               <Check className="w-3.5 h-3.5 stroke-[3]" />
             </div>
             <div className="flex flex-col text-left">
-              <span className="font-bold text-white">Photo Saved</span>
-              <span className="text-[10px] text-zinc-400">Stored {lastSavedPhoto.objectDetected} listing frame</span>
+              <span className="font-bold text-slate-800">Photo Saved</span>
+              <span className="text-[10px] text-slate-500">Stored {lastSavedPhoto.objectDetected} listing frame</span>
             </div>
           </motion.div>
         )}
@@ -860,7 +875,7 @@ export default function App() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex flex-col justify-end"
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex flex-col justify-end"
           >
             <div className="absolute inset-0 -z-10" onClick={() => setShowGallery(false)} />
 
@@ -869,16 +884,16 @@ export default function App() {
               animate={{ y: 0 }}
               exit={{ y: "100%" }}
               transition={{ type: "spring", damping: 25, stiffness: 220 }}
-              className="bg-zinc-900 border-t border-zinc-800 rounded-t-[2rem] max-h-[80vh] flex flex-col w-full max-w-md mx-auto"
+              className="bg-white border-t border-slate-200 rounded-t-[2rem] max-h-[80vh] flex flex-col w-full max-w-md mx-auto shadow-2xl"
             >
-              <div className="w-10 h-1 bg-zinc-700/50 rounded-full mx-auto my-3" />
+              <div className="w-10 h-1 bg-slate-300 rounded-full mx-auto my-3" />
 
-              <div className="px-5 pb-3 flex items-center justify-between border-b border-zinc-800">
+              <div className="px-5 pb-3 flex items-center justify-between border-b border-slate-100">
                 <div className="text-left">
-                  <h2 className="text-sm font-bold text-white flex items-center gap-1.5 uppercase tracking-wide font-mono">
-                    <Image className="w-4 h-4 text-yellow-500" /> Captured Listing Photos
+                  <h2 className="text-sm font-bold text-slate-800 flex items-center gap-1.5 uppercase tracking-wide font-mono">
+                    <Image className="w-4 h-4 text-brand" /> Captured Listing Photos
                   </h2>
-                  <p className="text-[10px] text-zinc-500 font-mono">
+                  <p className="text-[10px] text-slate-400 font-mono">
                     Saved in-memory ({savedPhotos.length} files)
                   </p>
                 </div>
@@ -886,28 +901,54 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   {savedPhotos.length > 0 && (
                     <button
-                      onClick={clearAllPhotos}
-                      className="p-1.5 text-zinc-500 hover:text-rose-400 transition-all cursor-pointer"
+                      onClick={() => setShowClearConfirm(true)}
+                      className="p-1.5 text-slate-400 hover:text-rose-500 transition-all cursor-pointer"
                       title="Clear Gallery"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   )}
                   <button
-                    onClick={() => setShowGallery(false)}
-                    className="bg-zinc-800 hover:bg-zinc-750 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg cursor-pointer font-mono"
+                    onClick={() => {
+                      setShowGallery(false);
+                      setShowClearConfirm(false);
+                    }}
+                    className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold px-3 py-1.5 rounded-lg cursor-pointer font-mono shadow-sm"
                   >
                     Done
                   </button>
                 </div>
               </div>
 
+              {showClearConfirm && (
+                <div className="mx-5 mt-3 p-3 bg-rose-50 border border-rose-100 rounded-xl flex items-center justify-between text-xs">
+                  <div className="text-left">
+                    <p className="font-bold text-rose-800">Clear all photos?</p>
+                    <p className="text-[10px] text-rose-500">This action cannot be undone.</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={clearAllPhotos}
+                      className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded font-bold text-[10px] uppercase font-mono tracking-wider shadow-sm cursor-pointer"
+                    >
+                      Yes
+                    </button>
+                    <button
+                      onClick={() => setShowClearConfirm(false)}
+                      className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded font-bold text-[10px] uppercase font-mono tracking-wider shadow-sm cursor-pointer"
+                    >
+                      No
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="flex-1 overflow-y-auto p-5 space-y-4">
                 {savedPhotos.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-12 text-center text-zinc-500">
-                    <Camera className="w-8 h-8 opacity-20 text-zinc-400 mb-2" />
-                    <p className="font-bold text-zinc-400 text-xs uppercase font-mono">Gallery Empty</p>
-                    <p className="text-[11px] text-zinc-500 mt-1 max-w-xs leading-normal">
+                  <div className="flex flex-col items-center justify-center py-12 text-center text-slate-400">
+                    <Camera className="w-8 h-8 opacity-30 text-slate-500 mb-2" />
+                    <p className="font-bold text-slate-500 text-xs uppercase font-mono">Gallery Empty</p>
+                    <p className="text-[11px] text-slate-400 mt-1 max-w-xs leading-normal">
                       Start the assistant, align your item and snap a listing image!
                     </p>
                   </div>
@@ -916,9 +957,9 @@ export default function App() {
                     {savedPhotos.map((photo) => (
                       <div 
                         key={photo.id}
-                        className="bg-zinc-950 border border-zinc-850 rounded-xl overflow-hidden relative flex flex-col"
+                        className="bg-white border border-slate-200 rounded-xl overflow-hidden relative flex flex-col shadow-sm"
                       >
-                        <div className="aspect-[3/4] overflow-hidden relative bg-zinc-900">
+                        <div className="aspect-[3/4] overflow-hidden relative bg-slate-100">
                           <img 
                             src={photo.dataUrl} 
                             alt={photo.objectDetected} 
@@ -926,27 +967,27 @@ export default function App() {
                           />
                           <button
                             onClick={(e) => deletePhoto(photo.id, e)}
-                            className="absolute top-1.5 right-1.5 p-1.5 bg-black/70 backdrop-blur-md text-zinc-400 hover:text-rose-400 rounded-full transition-all cursor-pointer"
+                            className="absolute top-1.5 right-1.5 p-1.5 bg-white/90 backdrop-blur-md text-slate-500 hover:text-rose-500 rounded-full transition-all cursor-pointer shadow-sm"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
-                          <div className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 bg-black/60 backdrop-blur-sm rounded text-[8px] text-zinc-400 font-mono">
+                          <div className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 bg-white/80 backdrop-blur-sm rounded text-[8px] text-slate-600 font-mono shadow-sm">
                             {photo.timestamp}
                           </div>
                         </div>
 
-                        <div className="p-2.5 text-left bg-zinc-900">
+                        <div className="p-2.5 text-left bg-white border-t border-slate-100">
                           <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-zinc-200 truncate uppercase tracking-tight">
+                            <span className="text-xs font-bold text-slate-800 truncate uppercase tracking-tight">
                               {photo.objectDetected}
                             </span>
                             {photo.confidence > 0 && (
-                              <span className="text-[9px] text-yellow-500 font-mono font-bold">
+                              <span className="text-[9px] text-brand font-mono font-bold">
                                 {Math.round(photo.confidence * 100)}%
                               </span>
                             )}
                           </div>
-                          <div className="text-[9px] text-zinc-500 mt-0.5 truncate flex items-center gap-1">
+                          <div className="text-[9px] text-slate-500 mt-0.5 truncate flex items-center gap-1">
                             <span className="inline-block w-1 h-1 rounded-full bg-emerald-500"></span>
                             {photo.guidanceAtCapture}
                           </div>
@@ -961,9 +1002,50 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      {/* Camera Error Dialog */}
+      <AnimatePresence>
+        {cameraError && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-2xl border border-slate-200 text-center"
+            >
+              <div className="w-12 h-12 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto mb-4">
+                <AlertTriangle className="w-6 h-6 stroke-[2.5]" />
+              </div>
+              <h3 className="text-base font-bold text-slate-800 mb-2">Camera Access Blocked</h3>
+              <p className="text-xs text-slate-600 leading-relaxed mb-5">{cameraError}</p>
+              <div className="flex flex-col gap-2">
+                <a
+                  href={window.location.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full bg-brand hover:bg-brand-hover text-white font-extrabold py-2.5 rounded-xl text-xs uppercase font-mono tracking-wider flex items-center justify-center gap-1.5 shadow-sm"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin-slow" /> Open in New Tab
+                </a>
+                <button
+                  onClick={() => setCameraError(null)}
+                  className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2.5 rounded-xl text-xs uppercase font-mono tracking-wider cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Footer Label (Desktop only) */}
-      <div className="absolute bottom-6 left-0 right-0 justify-center opacity-30 hidden lg:flex pointer-events-none">
-        <p className="text-[10px] tracking-[0.5em] font-light uppercase">Local Inference Engine v1.0.2 / COCO-SSD-v2</p>
+      <div className="absolute bottom-6 left-0 right-0 justify-center opacity-40 hidden lg:flex pointer-events-none">
+        <p className="text-[10px] tracking-[0.5em] font-medium text-slate-400 uppercase">Local Inference Engine v1.0.2 / COCO-SSD-v2</p>
       </div>
 
     </div>
