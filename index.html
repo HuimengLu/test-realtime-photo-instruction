@@ -10,17 +10,38 @@
     <link rel="manifest" href="/manifest.json" />
     <link rel="apple-touch-icon" href="https://images.unsplash.com/photo-1516035069371-29a1b244cc32?auto=format&fit=crop&w=192&h=192&q=80" />
     <title>CJ Photography Guidance Prototype</title>
+    <script>
+      // Early error and rejection interceptor to handle cross-origin sandbox restrictions gracefully
+      window.addEventListener('error', function(event) {
+        if (event.message === 'Script error.' || (event.message && event.message.includes('Script error'))) {
+          console.warn('Intercepted cross-origin Script error at early stage:', event);
+          event.preventDefault();
+          event.stopPropagation();
+          return true;
+        }
+      }, true);
+      
+      window.addEventListener('unhandledrejection', function(event) {
+        console.warn('Intercepted unhandled promise rejection at early stage:', event.reason);
+        event.preventDefault();
+        event.stopPropagation();
+      }, true);
+    </script>
   </head>
   <body class="bg-neutral-950 text-neutral-100 overflow-hidden select-none select-none touch-none">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
     <script>
-      // Register service worker
-      if ('serviceWorker' in navigator) {
+      // Register service worker safely (avoiding cross-origin / sandboxed iframe security blocks)
+      if (window.self === window.top && 'serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js').catch(err => {
-            console.log('SW registration failed:', err);
-          });
+          try {
+            navigator.serviceWorker.register('/sw.js').catch(err => {
+              console.warn('SW registration failed:', err);
+            });
+          } catch (e) {
+            console.warn('SW registration security exception caught:', e);
+          }
         });
       }
     </script>

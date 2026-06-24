@@ -5,6 +5,52 @@ import * as tf from '@tensorflow/tfjs';
 import * as cocoSsd from '@tensorflow-models/coco-ssd';
 import { DetectedObject, GuidanceState, SavedPhoto } from './types';
 
+// @ts-ignore
+import chairFront from './assets/images/chair_front_1782321092757.jpg';
+// @ts-ignore
+import chairAngle from './assets/images/chair_angle_1782321108753.jpg';
+// @ts-ignore
+import chairSide from './assets/images/chair_side_1782321124551.jpg';
+// @ts-ignore
+import chairBack from './assets/images/chair_back_1782321139768.jpg';
+
+function ReferenceChairSVG({ index }: { index: number }) {
+  let imgSrc = '';
+  let altText = '';
+  
+  if (index === 0) {
+    imgSrc = chairFront;
+    altText = 'Front View';
+  } else if (index === 1) {
+    imgSrc = chairAngle;
+    altText = '45° Angle View';
+  } else if (index === 2) {
+    imgSrc = chairSide;
+    altText = 'Side View';
+  } else {
+    imgSrc = chairBack;
+    altText = 'Back View';
+  }
+
+  return (
+    <div className="w-full h-full flex items-center justify-center relative bg-white overflow-hidden rounded-xl">
+      {/* Background target grid lines for alignment */}
+      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+        <div className="w-full h-px border-t border-dashed border-slate-200" />
+        <div className="h-full w-px border-l border-dashed border-slate-200" />
+        <div className="w-32 h-32 rounded-full border border-dashed border-slate-200/80" />
+      </div>
+      
+      <img 
+        src={imgSrc} 
+        alt={altText} 
+        className="w-full h-full object-contain relative z-10 p-2 scale-105"
+        referrerPolicy="no-referrer"
+      />
+    </div>
+  );
+}
+
 export default function App() {
   // Navigation state: 'landing' | 'camera'
   const [screen, setScreen] = useState<'landing' | 'camera'>('landing');
@@ -54,6 +100,7 @@ export default function App() {
   const [showGallery, setShowGallery] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [showSetCompletedModal, setShowSetCompletedModal] = useState(false);
+  const [showSampleModal, setShowSampleModal] = useState(false);
   
   // Camera Shutter Flash effect
   const [isFlashing, setIsFlashing] = useState(false);
@@ -136,6 +183,13 @@ export default function App() {
       window.removeEventListener('unhandledrejection', handleRejection);
     };
   }, []);
+  
+  // Trigger sample popup modal on camera screen enter & target shot changes
+  useEffect(() => {
+    if (screen === 'camera') {
+      setShowSampleModal(true);
+    }
+  }, [currentShotIndex, screen]);
 
   // 2. Manage the Camera Stream
   const startCamera = async (currentFacingMode = facingMode) => {
@@ -826,101 +880,23 @@ export default function App() {
                   </div>
 
                   {/* Required Shot Progress Tracker */}
-                  <div className="w-full pointer-events-auto bg-slate-900/85 backdrop-blur-md border border-slate-800 p-3 rounded-2xl flex items-center justify-between shadow-lg text-white">
+                  <div 
+                    onClick={() => setShowSampleModal(true)}
+                    className="w-full pointer-events-auto bg-slate-900/85 backdrop-blur-md border border-slate-800 p-3 rounded-2xl flex items-center justify-between shadow-lg text-white cursor-pointer hover:bg-slate-800 active:scale-[0.98] transition-all"
+                    title="Tap to see Reference Image"
+                  >
                     <div className="flex items-center gap-2.5">
                       <div className="w-2.5 h-2.5 rounded-full bg-brand animate-pulse"></div>
                       <div className="text-left">
                         <span className="text-[9px] uppercase tracking-wider text-slate-400 font-mono font-bold block">Current Shot</span>
-                        <span className="text-sm font-extrabold text-white tracking-tight leading-none">{shots[currentShotIndex]}</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-extrabold text-white tracking-tight leading-none">{shots[currentShotIndex]}</span>
+                          <Info className="w-3.5 h-3.5 text-slate-400" />
+                        </div>
                       </div>
                     </div>
                     <div className="bg-slate-800 border border-slate-700 text-slate-300 font-mono font-bold text-xs px-2.5 py-1 rounded-lg">
                       {currentShotIndex + 1} of 4
-                    </div>
-                  </div>
-
-                  {/* Real-Time Live Coaching & Quality Checklist Board */}
-                  <div className="w-full pointer-events-auto">
-                    <div className="bg-white/75 backdrop-blur-md border border-slate-200/80 p-4 rounded-2xl flex flex-col gap-3 shadow-lg text-slate-850">
-                      {/* Coach guidance header */}
-                      <div className="flex items-center justify-between border-b border-slate-200/40 pb-2">
-                        <div className="text-left">
-                          <span className="text-[9px] uppercase tracking-wider text-slate-400 font-mono font-bold block">Live Coach Advice</span>
-                          <span className={`text-base font-black tracking-tight leading-none ${
-                            guidance.message === "Ready to Capture" ? "text-emerald-600" : "text-slate-800"
-                          }`}>
-                            {guidance.message}
-                          </span>
-                        </div>
-                        {guidance.details && (
-                          <span className="text-[9px] bg-brand/10 px-2 py-0.5 rounded font-mono font-bold uppercase text-brand border border-brand/20">
-                            {guidance.details.objectName}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Dynamic checklist of photo quality indicators */}
-                      <div className="space-y-1.5 text-xs font-semibold text-slate-700 text-left">
-                        {/* 1. Item Centered Check */}
-                        <div className="flex items-center gap-2.5 transition-all">
-                          {coachChecklist.centered ? (
-                            <span className="text-emerald-600 bg-emerald-50 border border-emerald-100 p-0.5 rounded-full"><Check className="w-3 h-3 stroke-[3]" /></span>
-                          ) : (
-                            <span className="text-rose-500 bg-rose-50 border border-rose-100 p-0.5 rounded-full"><AlertTriangle className="w-3 h-3 stroke-[3]" /></span>
-                          )}
-                          <span className={coachChecklist.centered ? "text-emerald-700 font-bold" : "text-slate-500"}>
-                            {coachChecklist.centered ? "✓ Item centered" : "⚠ Move item to center"}
-                          </span>
-                        </div>
-
-                        {/* 2. Entire Item Visible Check */}
-                        <div className="flex items-center gap-2.5 transition-all">
-                          {coachChecklist.visible ? (
-                            <span className="text-emerald-600 bg-emerald-50 border border-emerald-100 p-0.5 rounded-full"><Check className="w-3 h-3 stroke-[3]" /></span>
-                          ) : (
-                            <span className="text-rose-500 bg-rose-50 border border-rose-100 p-0.5 rounded-full"><AlertTriangle className="w-3 h-3 stroke-[3]" /></span>
-                          )}
-                          <span className={coachChecklist.visible ? "text-emerald-700 font-bold" : "text-slate-500"}>
-                            {coachChecklist.visible ? "✓ Entire item visible" : "⚠ Entire item not visible"}
-                          </span>
-                        </div>
-
-                        {/* 3. Framing check */}
-                        <div className="flex items-center gap-2.5 transition-all">
-                          {coachChecklist.framing === 'good' ? (
-                            <span className="text-emerald-600 bg-emerald-50 border border-emerald-100 p-0.5 rounded-full"><Check className="w-3 h-3 stroke-[3]" /></span>
-                          ) : (
-                            <span className="text-rose-500 bg-rose-50 border border-rose-100 p-0.5 rounded-full"><AlertTriangle className="w-3 h-3 stroke-[3]" /></span>
-                          )}
-                          <span className={coachChecklist.framing === 'good' ? "text-emerald-700 font-bold" : "text-slate-500"}>
-                            {coachChecklist.framing === 'good' ? "✓ Good framing" : coachChecklist.framing === 'too_small' ? "⚠ Move closer" : "⚠ Move farther away"}
-                          </span>
-                        </div>
-
-                        {/* 4. Camera Level check */}
-                        <div className="flex items-center gap-2.5 transition-all">
-                          {coachChecklist.level ? (
-                            <span className="text-emerald-600 bg-emerald-50 border border-emerald-100 p-0.5 rounded-full"><Check className="w-3 h-3 stroke-[3]" /></span>
-                          ) : (
-                            <span className="text-rose-500 bg-rose-50 border border-rose-100 p-0.5 rounded-full"><AlertTriangle className="w-3 h-3 stroke-[3]" /></span>
-                          )}
-                          <span className={coachChecklist.level ? "text-emerald-700 font-bold" : "text-slate-500"}>
-                            {coachChecklist.level ? "✓ Camera level" : "⚠ Keep camera level"}
-                          </span>
-                        </div>
-
-                        {/* 5. Lighting check */}
-                        <div className="flex items-center gap-2.5 transition-all">
-                          {coachChecklist.lighting ? (
-                            <span className="text-emerald-600 bg-emerald-50 border border-emerald-100 p-0.5 rounded-full"><Check className="w-3 h-3 stroke-[3]" /></span>
-                          ) : (
-                            <span className="text-rose-500 bg-rose-50 border border-rose-100 p-0.5 rounded-full"><AlertTriangle className="w-3 h-3 stroke-[3]" /></span>
-                          )}
-                          <span className={coachChecklist.lighting ? "text-emerald-700 font-bold" : "text-slate-500"}>
-                            {coachChecklist.lighting ? "✓ Good lighting" : "⚠ More light needed"}
-                          </span>
-                        </div>
-                      </div>
                     </div>
                   </div>
 
@@ -950,7 +926,47 @@ export default function App() {
                   </AnimatePresence>
                 </div>
 
-                {/* 5. CAMERA CONTROLS BOTTOM RAIL (Matching Geometric Balance style) */}
+                {/* 5. SINGLE-LINE FLOATING COACH PILL (High transparency, above capture button) */}
+                {(() => {
+                  const activeWarnings: string[] = [];
+                  if (guidance.message === "Point camera at item") {
+                    activeWarnings.push("Point camera at item");
+                  } else {
+                    if (!coachChecklist.centered) activeWarnings.push("Move item to center");
+                    if (!coachChecklist.visible) activeWarnings.push("Entire item not visible");
+                    if (coachChecklist.framing === 'too_small') activeWarnings.push("Move closer");
+                    if (coachChecklist.framing === 'too_large') activeWarnings.push("Move farther away");
+                    if (!coachChecklist.level) activeWarnings.push("Keep camera level");
+                    if (!coachChecklist.lighting) activeWarnings.push("More light needed");
+                  }
+
+                  const hasWarnings = activeWarnings.length > 0;
+                  const currentText = hasWarnings ? activeWarnings[0] : "Ready to Capture";
+
+                  return (
+                    <div className="absolute bottom-32 left-1/2 -translate-x-1/2 z-35 pointer-events-none">
+                      <div className={`px-4 py-1.5 rounded-full backdrop-blur-md shadow-lg flex items-center gap-1.5 border text-[11px] font-bold tracking-tight transition-all duration-300 ${
+                        hasWarnings 
+                          ? "bg-slate-950/25 border-white/5 text-white/90" 
+                          : "bg-emerald-950/35 border-emerald-500/10 text-emerald-400"
+                      }`}>
+                        {hasWarnings ? (
+                          <>
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400/80 animate-pulse shrink-0" />
+                            <span>{currentText}</span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                            <span>✓ {currentText}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* 6. CAMERA CONTROLS BOTTOM RAIL (Matching Geometric Balance style) */}
                 <div className="absolute bottom-0 left-0 right-0 h-28 bg-white/90 backdrop-blur-md border-t border-slate-200/80 flex items-center justify-around px-8 z-30 pointer-events-auto shadow-[0_-4px_20px_rgba(0,0,0,0.03)]">
                   
                   {/* Left Control Button: Gallery preview or Placeholder */}
@@ -1207,6 +1223,68 @@ export default function App() {
         )}
       </AnimatePresence>
       
+      {/* Target Angle Sample Image Modal */}
+      <AnimatePresence>
+        {showSampleModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ scale: 0.95, y: 15, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.95, y: 15, opacity: 0 }}
+              transition={{ type: "spring", duration: 0.45 }}
+              className="bg-white rounded-3xl p-6 max-w-sm w-full shadow-2xl border border-slate-200 text-center relative overflow-hidden"
+            >
+              {/* Highlight accent bar */}
+              <div className="absolute inset-x-0 top-0 h-2 bg-gradient-to-r from-brand via-amber-500 to-brand-hover" />
+              
+              <span className="text-[10px] uppercase font-bold tracking-widest text-slate-400 font-mono mt-2 block">
+                Target Angle Guide — Shot {currentShotIndex + 1} of 4
+              </span>
+              
+              <h3 className="text-xl font-black text-slate-900 tracking-tight leading-snug mb-1 mt-1">
+                {shots[currentShotIndex]}
+              </h3>
+
+              {/* Sample Image Container with grid lines representing guidance alignment target */}
+              <div className="bg-slate-50 border border-slate-150 rounded-2xl p-4 flex items-center justify-center h-48 relative my-4 shadow-inner overflow-hidden">
+                <ReferenceChairSVG index={currentShotIndex} />
+              </div>
+              
+              <p className="text-xs text-slate-600 leading-relaxed px-1 mb-5">
+                {(() => {
+                  switch (currentShotIndex) {
+                    case 0:
+                      return "Capture the item directly from the front. Make sure the backrest and base are perfectly aligned and centered.";
+                    case 1:
+                      return "Rotate the chair 45 degrees to capture its dimensional shape, showing both the front and side features.";
+                    case 2:
+                      return "Rotate the chair to profile view to show its ergonomic lumbar S-curve and depth profile clearly.";
+                    case 3:
+                      return "Capture the item from behind to document back frame details, lumbar brackets, and star base support.";
+                    default:
+                      return "Position the camera according to the angle reference indicator above.";
+                  }
+                })()}
+              </p>
+
+              <div className="flex flex-col gap-1.5">
+                <button
+                  onClick={() => setShowSampleModal(false)}
+                  className="w-full bg-brand hover:bg-brand-hover text-white font-extrabold py-3.5 rounded-2xl text-xs uppercase font-mono tracking-wider flex items-center justify-center gap-1.5 shadow-md cursor-pointer transition-all active:scale-[0.98]"
+                >
+                  Start Guided Capture
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* 4-Shot Workflow Completed Modal */}
       <AnimatePresence>
         {showSetCompletedModal && (
